@@ -1,62 +1,29 @@
-# Full stack: postgres -> redis -> api -> web
+# Full stack: api -> web, against an external Postgres and Redis you already run.
 #
-# Self-hosting:  docker compose up -d --build
-#   Then open http://localhost:3000. The API applies database migrations on
-#   every start and generates its own secrets on the first one. Settings go
-#   in .env; see https://opensunsama.com/docs/self-hosting/docker
+# This fork does not start its own Postgres or Redis containers. Point it at
+# existing instances (e.g. a Postgres on your own server, Redis elsewhere on
+# your network) by setting DATABASE_URL and REDIS_URL in .env — see
+# .env.example. The API still applies its own migrations on start
+# (MIGRATE_ON_START), into whatever database/role you give it; it does not
+# create the database itself.
 #
-# Development:   docker compose up -d postgres
-#   PostgreSQL only, on localhost:5431, for `bun run dev`.
+# Usage: docker compose up -d --build
+#   Then open http://localhost:3000.
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-opensunsama}
-      # Only read when the volume is first created
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-opensunsama}
-      POSTGRES_DB: ${POSTGRES_DB:-opensunsama}
-    # Port 5431 avoids a system PostgreSQL on 5432. Bound to localhost so the
-    # database is never exposed to the internet.
-    ports:
-      - "127.0.0.1:5431:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-opensunsama}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  # WebSocket pub/sub fan-out
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:6379:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
   api:
     build:
       context: .
       dockerfile: Dockerfile.api
     # Generates JWT_SECRET and CALENDAR_ENCRYPTION_KEY on first start unless .env sets them
     command: ["sh", "docker-start.sh"]
-    # Optional integrations (Google/Microsoft calendar, Resend email, S3 uploads,
-    # VAPID push) are read from .env as-is
+    # DATABASE_URL and REDIS_URL are required here (no bundled services to
+    # default to) — set them in .env. Optional integrations (Google/Microsoft
+    # calendar, Resend email, S3 uploads, VAPID push) are read from .env too.
     env_file:
       - path: .env
-        required: false
+        required: true
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-opensunsama}:${POSTGRES_PASSWORD:-opensunsama}@postgres:5432/${POSTGRES_DB:-opensunsama}
-      REDIS_URL: redis://redis:6379
       MIGRATE_ON_START: "true"
       PORT: "3001"
       # Public URLs: OAuth redirects, email links, CORS and the MCP connector use them
@@ -69,12 +36,7 @@ services:
     volumes:
       - api_secrets:/app/secrets
     ports:
-      - "3001:3001"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      - "${API_HOST_PORT:-3001}:3001"
     restart: unless-stopped
 
   web:
@@ -85,12 +47,10 @@ services:
         # Baked into the JavaScript at build time: rebuild after changing API_URL
         VITE_API_URL: ${API_URL:-http://localhost:3001}
     ports:
-      - "3000:3000"
+      - "${WEB_HOST_PORT:-3000}:3000"
     depends_on:
       - api
     restart: unless-stopped
 
 volumes:
-  postgres_data:
-  redis_data:
   api_secrets:
