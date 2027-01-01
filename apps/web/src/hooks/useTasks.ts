@@ -270,6 +270,7 @@ export function useCreateTask() {
         estimatedMins: data.estimatedMins ?? null,
         actualMins: 0,
         priority: data.priority ?? "P2",
+        status: data.status ?? "queue",
         position: Number.MAX_SAFE_INTEGER,
         completedAt: null,
         subtasksHidden: false,

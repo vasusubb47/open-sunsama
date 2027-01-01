@@ -236,6 +236,7 @@ tasksRouter.post(
         priority: data.priority ?? "P2",
         position,
         projectId: data.projectId ?? null,
+        status: data.status ?? "queue",
       })
       .returning();
 
@@ -374,6 +375,7 @@ tasksRouter.patch(
       if (updates.estimatedMins !== undefined)
         updateData.estimatedMins = updates.estimatedMins;
       if (updates.priority !== undefined) updateData.priority = updates.priority;
+      if (updates.status !== undefined) updateData.status = updates.status;
       if (updates.completedAt !== undefined)
         updateData.completedAt = updates.completedAt
           ? new Date(updates.completedAt)

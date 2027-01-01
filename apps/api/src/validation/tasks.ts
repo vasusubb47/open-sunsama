@@ -11,6 +11,12 @@ import { uuidSchema, dateSchema } from '@open-sunsama/utils';
 export const prioritySchema = z.enum(['P0', 'P1', 'P2', 'P3']);
 
 /**
+ * Workflow status for the status Kanban board. "done" isn't a value here —
+ * it's derived from completedAt instead.
+ */
+export const taskWorkflowStatusSchema = z.enum(['queue', 'on_hold', 'in_progress']);
+
+/**
  * Sort by options for tasks
  */
 export const sortBySchema = z.enum(['priority', 'position', 'createdAt']);
@@ -27,6 +33,7 @@ export const createTaskSchema = z.object({
   priority: prioritySchema.optional(),
   position: z.number().int().nonnegative().optional(),
   projectId: uuidSchema.optional().nullable(),
+  status: taskWorkflowStatusSchema.optional(),
 });
 
 /**
@@ -43,6 +50,7 @@ export const updateTaskSchema = z.object({
   position: z.number().int().nonnegative().optional(),
   subtasksHidden: z.boolean().optional(),
   projectId: uuidSchema.optional().nullable(),
+  status: taskWorkflowStatusSchema.optional(),
 });
 
 /**

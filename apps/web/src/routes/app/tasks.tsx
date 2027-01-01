@@ -1,9 +1,9 @@
 import * as React from "react";
 import { Search, Plus, AlertCircle } from "lucide-react";
 import { format, isToday, isTomorrow, parseISO } from "date-fns";
-import type { Task } from "@open-sunsama/types";
+import type { Task, TaskWorkflowStatus } from "@open-sunsama/types";
 import { useInfiniteSearchTasks } from "@/hooks/useInfiniteSearchTasks";
-import { useReorderTasks } from "@/hooks/useTasks";
+import { useReorderTasks, useUpdateTask, useCompleteTask } from "@/hooks/useTasks";
 import { TaskModal } from "@/components/kanban/task-modal.lazy";
 import { AddTaskModal } from "@/components/kanban/add-task-modal.lazy";
 import { TaskColumn } from "@/components/tasks/task-column";
@@ -92,6 +92,70 @@ function formatFutureDate(dateStr: string): string {
   return format(date, "EEE, MMM d");
 }
 
+type ViewMode = "date" | "status";
+const VIEW_MODE_KEY = "open-sunsama-tasks-view-mode";
+
+function useTasksViewMode(): [ViewMode, (mode: ViewMode) => void] {
+  const [mode, setMode] = React.useState<ViewMode>(() => {
+    try {
+      return localStorage.getItem(VIEW_MODE_KEY) === "status" ? "status" : "date";
+    } catch {
+      return "date";
+    }
+  });
+  const update = React.useCallback((next: ViewMode) => {
+    setMode(next);
+    try {
+      localStorage.setItem(VIEW_MODE_KEY, next);
+    } catch {
+      // The choice lasts for this visit only.
+    }
+  }, []);
+  return [mode, update];
+}
+
+/** A task's workflow column — "done" is derived from completedAt, not stored. */
+type WorkflowColumn = TaskWorkflowStatus | "done";
+const WORKFLOW_COLUMNS: { key: WorkflowColumn; label: string }[] = [
+  { key: "queue", label: "Queue" },
+  { key: "on_hold", label: "On Hold" },
+  { key: "in_progress", label: "In Progress" },
+  { key: "done", label: "Done" },
+];
+
+function taskWorkflowColumn(task: Task): WorkflowColumn {
+  if (task.completedAt) return "done";
+  return (task.status as TaskWorkflowStatus) || "queue";
+}
+
+interface WorkflowGroups {
+  queue: Task[];
+  on_hold: Task[];
+  in_progress: Task[];
+  done: Task[];
+}
+
+function groupTasksByWorkflowStatus(tasks: Task[]): WorkflowGroups {
+  const groups: WorkflowGroups = {
+    queue: [],
+    on_hold: [],
+    in_progress: [],
+    done: [],
+  };
+  for (const task of tasks) {
+    const column = taskWorkflowColumn(task);
+    groups[column].push(task);
+  }
+  groups.queue.sort((a, b) => a.position - b.position);
+  groups.on_hold.sort((a, b) => a.position - b.position);
+  groups.in_progress.sort((a, b) => a.position - b.position);
+  // Most recently completed first — more useful than position in Done.
+  groups.done.sort(
+    (a, b) => new Date(b.completedAt!).getTime() - new Date(a.completedAt!).getTime()
+  );
+  return groups;
+}
+
 export default function TasksListPage() {
   const isMobile = useIsMobile();
 
@@ -105,10 +169,13 @@ export default function TasksListPage() {
 function TasksListPageDesktop() {
   const [query, setQuery] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("active");
+  const [viewMode, setViewMode] = useTasksViewMode();
   const [selectedTask, setSelectedTask] = React.useState<Task | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false);
   const [activeTask, setActiveTask] = React.useState<Task | null>(null);
   const reorderTasks = useReorderTasks();
+  const updateTask = useUpdateTask();
+  const completeTask = useCompleteTask();
   const deferredQuery = React.useDeferredValue(query);
 
   // DnD sensors with distance-based activation
@@ -140,9 +207,11 @@ function TasksListPageDesktop() {
     return null;
   }, []);
 
+  // The status board always needs completed tasks too (for Done), regardless
+  // of the Active/All/Completed pills, which only apply to the date board.
   const { data, isLoading, isError, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteSearchTasks({
     query: deferredQuery,
-    status: statusFilter,
+    status: viewMode === "status" ? "all" : statusFilter,
     limit: 100,
   });
 
@@ -154,6 +223,9 @@ function TasksListPageDesktop() {
 
   // Group tasks by date
   const groupedTasks = React.useMemo(() => groupTasksByDate(tasks), [tasks]);
+
+  // Group tasks by workflow status
+  const workflowGroups = React.useMemo(() => groupTasksByWorkflowStatus(tasks), [tasks]);
 
   // Determine date keys for each group
   const todayStr = format(new Date(), "yyyy-MM-dd");
@@ -318,6 +390,99 @@ function TasksListPageDesktop() {
     [groupedTasks, todayStr, tomorrowStr, isGroupId, getDateKeyFromGroupId, reorderTasks]
   );
 
+  // Writes a column's new task order to the server. Reordering by workflow
+  // status has no bulk endpoint like date reordering does, so each changed
+  // position is its own PATCH — fine at this scale (a handful to dozens of
+  // tasks per column).
+  const writeWorkflowPositions = React.useCallback(
+    (newOrder: Task[]) => {
+      newOrder.forEach((t, index) => {
+        if (t.position !== index) {
+          updateTask.mutate({ id: t.id, data: { position: index } });
+        }
+      });
+    },
+    [updateTask]
+  );
+
+  const handleWorkflowDragEnd = React.useCallback(
+    (event: DragEndEvent) => {
+      const { active, over } = event;
+      setActiveTask(null);
+
+      if (!over) return;
+
+      const taskId = String(active.id);
+      const task = active.data.current?.task as Task | undefined;
+      if (!task) return;
+
+      const overId = String(over.id);
+      const sourceColumn = String(
+        active.data.current?.columnId ?? taskWorkflowColumn(task)
+      ) as WorkflowColumn;
+
+      let destinationColumn: WorkflowColumn;
+      let overTask: Task | undefined;
+
+      if (isGroupId(over.id)) {
+        const key = getDateKeyFromGroupId(over.id);
+        if (!key) return;
+        destinationColumn = key as WorkflowColumn;
+      } else {
+        overTask = over.data.current?.task as Task | undefined;
+        const overColumnId = over.data.current?.columnId as string | undefined;
+        destinationColumn = (overColumnId ??
+          (overTask ? taskWorkflowColumn(overTask) : sourceColumn)) as WorkflowColumn;
+      }
+
+      const isSameTask = taskId === overId;
+      const columnChanged = sourceColumn !== destinationColumn;
+      if (isSameTask && !columnChanged) return;
+
+      if (columnChanged) {
+        const destTasks = workflowGroups[destinationColumn].filter((t) => t.id !== taskId);
+        let insertIndex = destTasks.length;
+        if (overTask && overTask.id !== taskId) {
+          const idx = destTasks.findIndex((t) => t.id === overTask!.id);
+          if (idx !== -1) insertIndex = idx;
+        }
+        const newOrder = [
+          ...destTasks.slice(0, insertIndex),
+          task,
+          ...destTasks.slice(insertIndex),
+        ];
+
+        // Move the task itself: completion state, then (if it isn't now
+        // Done) its workflow status.
+        if (destinationColumn === "done") {
+          completeTask.mutate({ id: taskId, completed: true });
+        } else {
+          const data: { status: TaskWorkflowStatus; completedAt?: null } = {
+            status: destinationColumn,
+          };
+          if (sourceColumn === "done") {
+            completeTask.mutate({ id: taskId, completed: false });
+          }
+          updateTask.mutate({ id: taskId, data });
+        }
+
+        writeWorkflowPositions(newOrder);
+        return;
+      }
+
+      // Same column, different position — reorder
+      if (overTask && !isSameTask) {
+        const colTasks = workflowGroups[sourceColumn];
+        const activeIndex = colTasks.findIndex((t) => t.id === taskId);
+        const overIndex = colTasks.findIndex((t) => t.id === overId);
+        if (activeIndex !== -1 && overIndex !== -1 && activeIndex !== overIndex) {
+          writeWorkflowPositions(arrayMove(colTasks, activeIndex, overIndex));
+        }
+      }
+    },
+    [workflowGroups, isGroupId, getDateKeyFromGroupId, updateTask, completeTask, writeWorkflowPositions]
+  );
+
   const handleDragCancel = React.useCallback(() => {
     setActiveTask(null);
   }, []);
@@ -334,7 +499,7 @@ function TasksListPageDesktop() {
       sensors={sensors}
       collisionDetection={closestCenter}
       onDragStart={handleDragStart}
-      onDragEnd={handleDragEnd}
+      onDragEnd={viewMode === "status" ? handleWorkflowDragEnd : handleDragEnd}
       onDragCancel={handleDragCancel}
     >
       <div className="flex h-full min-h-0 flex-col bg-canvas">
@@ -354,21 +519,43 @@ function TasksListPageDesktop() {
             />
           </div>
 
-          {/* Status Filter Pills */}
+          {/* Status Filter Pills — only meaningful for the date board; the
+              status board already separates complete from incomplete by column */}
+          {viewMode === "date" && (
+            <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-muted/50">
+              {(["active", "all", "completed"] as const).map((status) => (
+                <button
+                  key={status}
+                  aria-pressed={statusFilter === status}
+                  onClick={() => setStatusFilter(status)}
+                  className={cn(
+                    "px-2.5 py-1 text-xs font-medium rounded transition-colors capitalize cursor-pointer",
+                    statusFilter === status
+                      ? "bg-surface text-foreground shadow-card"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {status}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* View Mode Toggle */}
           <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-muted/50">
-            {(["active", "all", "completed"] as const).map((status) => (
+            {(["date", "status"] as const).map((mode) => (
               <button
-                key={status}
-                aria-pressed={statusFilter === status}
-                onClick={() => setStatusFilter(status)}
+                key={mode}
+                aria-pressed={viewMode === mode}
+                onClick={() => setViewMode(mode)}
                 className={cn(
-                  "px-2.5 py-1 text-xs font-medium rounded transition-colors capitalize cursor-pointer",
-                  statusFilter === status
+                  "px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer",
+                  viewMode === mode
                     ? "bg-surface text-foreground shadow-card"
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                {status}
+                {mode === "date" ? "By date" : "By status"}
               </button>
             ))}
           </div>
@@ -421,6 +608,27 @@ function TasksListPageDesktop() {
             <div className="flex h-full flex-col items-center justify-center py-12 text-center">
               <Search className="h-8 w-8 text-muted-foreground/50 mb-3" />
               <p className="text-sm text-muted-foreground">No tasks found</p>
+            </div>
+          ) : viewMode === "status" ? (
+            <div className="scrollbar-thin flex h-full gap-2 overflow-x-auto overflow-y-hidden px-2">
+              {WORKFLOW_COLUMNS.map(({ key, label }) => (
+                <TaskColumn
+                  key={key}
+                  label={label}
+                  tasks={workflowGroups[key]}
+                  dateKey={key}
+                  isCurrent={key === "in_progress"}
+                  onSelectTask={setSelectedTask}
+                />
+              ))}
+
+              {hasNextPage && (
+                <div className="flex w-[280px] shrink-0 items-start justify-center pt-12">
+                  <Button variant="ghost" size="sm" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+                    {isFetchingNextPage ? "Loading…" : "Load more tasks"}
+                  </Button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="scrollbar-thin flex h-full gap-2 overflow-x-auto overflow-y-hidden px-2">

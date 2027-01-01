@@ -43,6 +43,7 @@ export type {
 export type {
   Task,
   TaskPriority,
+  TaskWorkflowStatus,
   TaskSortBy,
   CreateTaskInput,
   UpdateTaskInput,

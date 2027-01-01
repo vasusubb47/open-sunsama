@@ -92,7 +92,7 @@ export function TaskColumn({
         <div className="p-2 space-y-2">
           <SortableContext items={taskIds} strategy={verticalListSortingStrategy}>
             {tasks.map((task) => (
-              <SortableTaskCard key={task.id} task={task} onSelect={onSelectTask} />
+              <SortableTaskCard key={task.id} task={task} onSelect={onSelectTask} columnId={dateKey} />
             ))}
           </SortableContext>
 

@@ -17,6 +17,12 @@ interface TaskCardProps {
   scheduledTime?: Date | string | null;
   /** The time is a projection, not a block on the calendar. */
   timeIsProjected?: boolean;
+  /**
+   * What column this card currently belongs to, for cross-column drag
+   * detection. Defaults to the task's scheduled date (day columns); pass an
+   * explicit value when columns mean something else, e.g. workflow status.
+   */
+  columnId?: string;
 }
 
 /**
@@ -29,6 +35,7 @@ export function SortableTaskCard({
   isDragging: externalDragging,
   scheduledTime,
   timeIsProjected,
+  columnId,
 }: TaskCardProps) {
   const [isHovered, setIsHovered] = React.useState(false);
   const completeTask = useCompleteTask();
@@ -69,7 +76,7 @@ export function SortableTaskCard({
     data: {
       type: "task",
       task,
-      columnId: task.scheduledDate || "backlog",
+      columnId: columnId ?? task.scheduledDate ?? "backlog",
     },
   });
 
@@ -80,7 +87,7 @@ export function SortableTaskCard({
   // Determine indicator position based on where the item will be inserted
   // Improved logic that works for both same-column and cross-column drags
   const activeColumn = active?.data?.current?.columnId;
-  const currentColumn = task.scheduledDate || "backlog";
+  const currentColumn = columnId ?? task.scheduledDate ?? "backlog";
   const isCrossColumnDrag = activeColumn !== currentColumn;
 
   let showDropIndicatorAbove = false;

@@ -34,6 +34,13 @@ export const tasks = pgTable(
     actualMins: integer("actual_mins").default(0),
     priority: varchar("priority", { length: 2 }).notNull().default("P2"),
     completedAt: timestamp("completed_at"),
+    /**
+     * Workflow status for the status Kanban board (queue/on_hold/in_progress).
+     * "Done" isn't a stored value here — it's derived from completedAt, so
+     * completing a task (anywhere in the app) always shows it as Done
+     * regardless of this field.
+     */
+    status: varchar("status", { length: 20 }).notNull().default("queue"),
     position: integer("position").notNull().default(0),
     subtasksHidden: boolean("subtasks_hidden").notNull().default(false),
 
@@ -119,6 +126,11 @@ export const tasksRelations = relations(tasks, ({ one, many }) => ({
 export const TASK_PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 
+// Workflow status type, for the status Kanban board. Excludes "done",
+// which is derived from completedAt rather than stored here.
+export const TASK_WORKFLOW_STATUSES = ["queue", "on_hold", "in_progress"] as const;
+export type TaskWorkflowStatus = (typeof TASK_WORKFLOW_STATUSES)[number];
+
 // Zod schemas for validation
 export const insertTaskSchema = createInsertSchema(tasks, {
   title: z.string().min(1, { error: "Title is required" }).max(500),
@@ -129,6 +141,7 @@ export const insertTaskSchema = createInsertSchema(tasks, {
   priority: z.enum(TASK_PRIORITIES).optional(),
   position: z.number().int().nonnegative().optional(),
   subtasksHidden: z.boolean().optional(),
+  status: z.enum(TASK_WORKFLOW_STATUSES).optional(),
 });
 
 export const selectTaskSchema = createSelectSchema(tasks);

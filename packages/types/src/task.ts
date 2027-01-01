@@ -12,6 +12,13 @@ import type { TaskExternalLink } from "./integration.js";
 export type TaskPriority = "P0" | "P1" | "P2" | "P3";
 
 /**
+ * Workflow status for the status Kanban board. "done" isn't a value here —
+ * it's derived from `completedAt`, so completing a task anywhere in the app
+ * always shows it as Done regardless of this field.
+ */
+export type TaskWorkflowStatus = "queue" | "on_hold" | "in_progress";
+
+/**
  * Represents a task in the Open Sunsama system.
  * Tasks are the core productivity unit that users create, schedule, and complete.
  */
@@ -52,6 +59,9 @@ export interface Task {
    * P0 = Critical/Urgent, P1 = High, P2 = Medium (default), P3 = Low
    */
   priority: TaskPriority;
+
+  /** Workflow status for the status Kanban board (queue/on_hold/in_progress). */
+  status: TaskWorkflowStatus;
 
   /**
    * Timestamp when the task was marked as completed.
@@ -140,6 +150,9 @@ export interface CreateTaskInput {
   /** Priority level (P0=Critical, P1=High, P2=Medium, P3=Low) */
   priority?: TaskPriority;
 
+  /** Workflow status for the status Kanban board (defaults to "queue") */
+  status?: TaskWorkflowStatus;
+
   /** Project to file the task under */
   projectId?: string | null;
 }
@@ -167,6 +180,9 @@ export interface UpdateTaskInput {
 
   /** Updated priority level */
   priority?: TaskPriority;
+
+  /** Updated workflow status for the status Kanban board */
+  status?: TaskWorkflowStatus;
 
   /** Updated actual time spent in minutes */
   actualMins?: number | null;
