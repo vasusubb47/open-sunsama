@@ -3,10 +3,10 @@ import { Search, Plus, AlertCircle } from "lucide-react";
 import { format, isToday, isTomorrow, parseISO } from "date-fns";
 import type { Task } from "@open-sunsama/types";
 import { useInfiniteSearchTasks } from "@/hooks/useInfiniteSearchTasks";
-import { useCompleteTask, useReorderTasks } from "@/hooks/useTasks";
+import { useReorderTasks } from "@/hooks/useTasks";
 import { TaskModal } from "@/components/kanban/task-modal.lazy";
 import { AddTaskModal } from "@/components/kanban/add-task-modal.lazy";
-import { TaskGroup } from "@/components/tasks/task-group";
+import { TaskColumn } from "@/components/tasks/task-column";
 import { TaskShortcutsHandler } from "@/components/task-shortcuts-handler";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/utils";
@@ -22,7 +22,7 @@ import {
   DragOverlay,
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates, arrayMove } from "@dnd-kit/sortable";
-import { TaskRow } from "@/components/tasks/task-row";
+import { TaskCard } from "@/components/kanban/task-card";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { MobileTasksView } from "@/components/mobile";
 
@@ -108,7 +108,6 @@ function TasksListPageDesktop() {
   const [selectedTask, setSelectedTask] = React.useState<Task | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false);
   const [activeTask, setActiveTask] = React.useState<Task | null>(null);
-  const completeTask = useCompleteTask();
   const reorderTasks = useReorderTasks();
   const deferredQuery = React.useDeferredValue(query);
 
@@ -328,10 +327,6 @@ function TasksListPageDesktop() {
     return Array.from(groupedTasks.future.keys()).sort();
   }, [groupedTasks.future]);
 
-  const handleComplete = async (task: Task) => {
-    await completeTask.mutateAsync({ id: task.id, completed: !task.completedAt });
-  };
-
   const totalTasks = tasks.length;
 
   return (
@@ -391,10 +386,10 @@ function TasksListPageDesktop() {
           </Button>
         </div>
 
-        {/* Task List */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4 scrollbar-thin">
+        {/* Task Board */}
+        <div className="min-h-0 flex-1">
           {isError ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
+            <div className="flex h-full flex-col items-center justify-center py-12 text-center">
               <AlertCircle className="h-8 w-8 text-destructive/70 mb-3" />
               <p className="text-sm font-medium text-destructive">Failed to load tasks</p>
               <p className="text-xs text-muted-foreground mt-1">
@@ -408,11 +403,11 @@ function TasksListPageDesktop() {
               </button>
             </div>
           ) : isLoading ? (
-            <div className="space-y-2 py-2">
+            <div className="flex h-full gap-2 overflow-hidden px-4 py-2">
               {Array.from({ length: 4 }).map((_, index) => (
                 <div
                   key={index}
-                  className="rounded-lg bg-surface p-3"
+                  className="w-[280px] shrink-0 rounded-lg bg-surface p-3"
                 >
                   <div className="mb-2 h-4 w-28 animate-pulse rounded bg-muted" />
                   <div className="space-y-1">
@@ -423,71 +418,68 @@ function TasksListPageDesktop() {
               ))}
             </div>
           ) : totalTasks === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
+            <div className="flex h-full flex-col items-center justify-center py-12 text-center">
               <Search className="h-8 w-8 text-muted-foreground/50 mb-3" />
               <p className="text-sm text-muted-foreground">No tasks found</p>
             </div>
           ) : (
-            <div className="max-w-4xl mx-auto">
+            <div className="scrollbar-thin flex h-full gap-2 overflow-x-auto overflow-y-hidden px-2">
               {[...new Set(groupedTasks.overdue.map((t) => t.scheduledDate!))].sort().map((date) => (
-                <TaskGroup key={date} label={`${formatFutureDate(date)}${statusFilter === "active" ? " · Overdue" : ""}`}
+                <TaskColumn key={date} label={`${formatFutureDate(date)}${statusFilter === "active" ? " · Overdue" : ""}`}
                   tasks={groupedTasks.overdue.filter((t) => t.scheduledDate === date)}
                   isOverdue={statusFilter === "active"} dateKey={date}
-                  onSelectTask={setSelectedTask} onCompleteTask={handleComplete} />
+                  onSelectTask={setSelectedTask} />
               ))}
 
               {/* Today */}
               {groupedTasks.today.length > 0 && (
-                <TaskGroup
+                <TaskColumn
                   label="Today"
                   tasks={groupedTasks.today}
                   dateKey={todayStr}
+                  isCurrent
                   onSelectTask={setSelectedTask}
-                  onCompleteTask={handleComplete}
                 />
               )}
 
               {/* Tomorrow */}
               {groupedTasks.tomorrow.length > 0 && (
-                <TaskGroup
+                <TaskColumn
                   label="Tomorrow"
                   tasks={groupedTasks.tomorrow}
                   dateKey={tomorrowStr}
                   onSelectTask={setSelectedTask}
-                  onCompleteTask={handleComplete}
                 />
               )}
 
               {/* Future dates */}
               {sortedFutureDates.map((dateStr) => (
-                <TaskGroup
+                <TaskColumn
                   key={dateStr}
                   label={formatFutureDate(dateStr)}
                   tasks={groupedTasks.future.get(dateStr) || []}
                   dateKey={dateStr}
                   onSelectTask={setSelectedTask}
-                  onCompleteTask={handleComplete}
                 />
               ))}
 
               {/* No Date (Backlog) */}
               {groupedTasks.noDate.length > 0 && (
-                <TaskGroup
+                <TaskColumn
                   label="Backlog"
                   tasks={groupedTasks.noDate}
                   dateKey="backlog"
-                  defaultExpanded={groupedTasks.noDate.length <= 10}
                   onSelectTask={setSelectedTask}
-                  onCompleteTask={handleComplete}
                 />
               )}
-            </div>
-          )}
-          {hasNextPage && (
-            <div className="flex justify-center py-5">
-              <Button variant="ghost" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
-                {isFetchingNextPage ? "Loading…" : "Load more tasks"}
-              </Button>
+
+              {hasNextPage && (
+                <div className="flex w-[280px] shrink-0 items-start justify-center pt-12">
+                  <Button variant="ghost" size="sm" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+                    {isFetchingNextPage ? "Loading…" : "Load more tasks"}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -515,15 +507,11 @@ function TasksListPageDesktop() {
         />
       </div>
 
-      {/* Drag Overlay */}
+      {/* Drag Overlay — matches the Board's own card-drag preview */}
       <DragOverlay dropAnimation={null}>
         {activeTask && (
-          <div className="opacity-90 bg-background rounded-md shadow-lg border">
-            <TaskRow
-              task={activeTask}
-              onSelect={() => {}}
-              onComplete={() => {}}
-            />
+          <div className="w-[264px] pointer-events-none">
+            <TaskCard task={activeTask} onSelect={() => {}} isDragging />
           </div>
         )}
       </DragOverlay>
