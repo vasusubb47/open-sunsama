@@ -43,12 +43,23 @@ export function IdeaEditDialog({
   const [notes, setNotes] = React.useState(idea.notes ?? "");
   const updateIdea = useUpdateIdea(boardId);
 
+  // Sync local state from the server copy only when the dialog opens (or
+  // switches to a different idea) — not on every re-render while it stays
+  // open. Notes (and any images/attachments dropped into them) live only in
+  // this local state until the dialog closes; any other update to this idea
+  // in the meantime (priority, estimate, complete, a background refetch)
+  // hands back a new `idea` object, and re-running this sync on that would
+  // silently overwrite unsaved notes with the stale server copy.
+  const syncedIdeaId = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (open) {
+    if (open && syncedIdeaId.current !== idea.id) {
       setTitle(idea.title);
       setNotes(idea.notes ?? "");
+      syncedIdeaId.current = idea.id;
+    } else if (!open) {
+      syncedIdeaId.current = null;
     }
-  }, [open, idea]);
+  }, [open, idea.id, idea.title, idea.notes]);
 
   const isCompleted = !!idea.completedAt;
 
@@ -66,7 +77,13 @@ export function IdeaEditDialog({
   const handleOpenChange = (next: boolean) => {
     if (!next) {
       // Persist notes on close.
-      const cleaned = notes.replace(/<[^>]*>/g, "").trim().length ? notes : "";
+      // An attached image, file or video renders as an empty <img>/<video>/
+      // <div data-type="file-attachment"> with no text inside, so stripping
+      // tags to check for "real" content would call notes containing only
+      // an attachment empty and erase it. Treat those elements as content too.
+      const hasText = notes.replace(/<[^>]*>/g, "").trim().length > 0;
+      const hasMedia = /<img[\s>]|<video[\s>]|data-type="file-attachment"/.test(notes);
+      const cleaned = hasText || hasMedia ? notes : "";
       if (cleaned !== (idea.notes ?? "")) {
         updateIdea.mutate({
           id: idea.id,

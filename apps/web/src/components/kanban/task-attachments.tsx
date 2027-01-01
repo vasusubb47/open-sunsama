@@ -9,7 +9,7 @@ import {
   X,
 } from "lucide-react";
 import type { Attachment } from "@open-sunsama/types";
-import { cn } from "@/lib/utils";
+import { cn, resolveUploadUrl } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { FileIcon, getFileTypeColor } from "@/components/ui/file-icon";
 import { Lightbox } from "@/components/ui/lightbox";
@@ -135,7 +135,7 @@ export function TaskAttachments({ taskId }: TaskAttachmentsProps) {
   // Handle download
   const handleDownload = (attachment: Attachment) => {
     const link = document.createElement("a");
-    link.href = attachment.url;
+    link.href = resolveUploadUrl(attachment.url) ?? attachment.url;
     link.download = attachment.filename;
     document.body.appendChild(link);
     link.click();
@@ -372,7 +372,7 @@ function AttachmentThumbnail({
   return (
     <div className="relative group aspect-square rounded-md overflow-hidden bg-muted">
       <img
-        src={attachment.url}
+        src={resolveUploadUrl(attachment.url) ?? attachment.url}
         alt={attachment.filename}
         className="h-full w-full object-cover cursor-pointer transition-transform hover:scale-105"
         onClick={onPreview}
